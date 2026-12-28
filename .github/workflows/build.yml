@@ -1,21 +1,30 @@
-# Builds the installers. A tag such as v0.1.0 also prepares a release, as a draft.
+# Builds the installers and opens a PDF in each app. Started by hand (Actions, Build, Run workflow), it also
+# prepares a release as a draft, with the version from Cargo.toml.
 name: Build
 on:
   pull_request:
   push:
     branches: [main]
-    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
-        # The oldest Linux gives installers that run on the most systems.
-        os: [ubuntu-22.04, windows-latest, macos-latest]
+        include:
+          # The oldest Linux gives installers that run on the most systems.
+          - { os: ubuntu-22.04, targets: "", out: target/release }
+          - { os: windows-latest, targets: "", out: target/release }
+          # One app for Apple and Intel chips.
+          - os: macos-latest
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
+            args: --target universal-apple-darwin
+            out: target/universal-apple-darwin/release
     runs-on: ${{ matrix.os }}
-    permissions:
-      contents: write
     defaults:
       run:
         shell: bash
@@ -26,8 +35,10 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf
-      - run: rustup toolchain install stable --profile minimal -t wasm32-unknown-unknown && rustup default stable
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf xvfb imagemagick
+      - run: rustup toolchain install stable --profile minimal -t "wasm32-unknown-unknown${TARGETS:+,$TARGETS}" && rustup default stable
+        env:
+          TARGETS: ${{ matrix.targets }}
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:
@@ -37,20 +48,51 @@ jobs:
           path: website/web/fonts
           key: fonts-${{ hashFiles('website/crates/font-library/fonts.lock.json', 'website/crates/font-library/src/*.rs') }}
       - run: test -f website/web/fonts/catalog.json || cargo run --release --manifest-path website/Cargo.toml -p font-library -- fetch website/web/fonts
-      - run: cargo tauri build
+      - run: cargo tauri build ${{ matrix.args }}
       - run: cargo test --release -p pdf-dragonfly
-      - run: |
+      - name: Open a PDF in the app and take a picture
+        run: bash .github/try.sh "${{ matrix.out }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Picture-${{ runner.os }}
+          path: picture.png
+      - name: Give the installers plain names
+        run: |
           mkdir out
-          find target/release/bundle -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \) -exec cp {} out/ \;
+          cd "${{ matrix.out }}/bundle"
+          take() { for f in $1; do test -f "$f" && cp "$f" "$GITHUB_WORKSPACE/out/PDF-Dragonfly-$2"; done; }
+          case "$RUNNER_OS" in
+            Linux) take 'deb/*.deb' Linux.deb; take 'rpm/*.rpm' Linux.rpm; take 'appimage/*.AppImage' Linux.AppImage ;;
+            Windows) take 'nsis/*-setup.exe' Windows-setup.exe; take 'msi/*.msi' Windows.msi ;;
+            macOS) take 'dmg/*.dmg' Mac.dmg ;;
+          esac
       - uses: actions/upload-artifact@v7
         with:
           name: PDF-Dragonfly-${{ runner.os }}
           path: out/*
           if-no-files-found: error
-      - if: startsWith(github.ref, 'refs/tags/')
-        env:
+
+  release:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: PDF-Dragonfly-*
+          path: out
+          merge-multiple: true
+      - env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG" --draft --title "PDF Dragonfly $TAG" || true
-          gh release upload "$TAG" out/* --clobber
+          tag="v$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+          if [ "$(gh release view "$tag" --json isDraft -q .isDraft 2>/dev/null)" = false ]; then
+            echo "::error::$tag is already published. Raise the version in Cargo.toml first."
+            exit 1
+          fi
+          (cd out && sha256sum PDF-Dragonfly-* > SHA256SUMS.txt)
+          gh release delete "$tag" --yes 2>/dev/null || true
+          gh release create "$tag" out/* --draft --target "$GITHUB_SHA" --title "PDF Dragonfly ${tag#v}" --notes-file RELEASE_NOTES.md

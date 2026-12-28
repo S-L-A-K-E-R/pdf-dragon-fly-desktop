@@ -9,6 +9,9 @@ Change anything in a PDF, in its own font. This is the desktop version of
 - uses the fonts installed on your computer when a PDF lacks a letter,
 - works without internet, with all 180 font families included.
 
+**[Download it](https://github.com/s-l-a-k-e-r/pdf-dragon-fly-desktop/releases)** for Windows, Mac and Linux, or
+[use it in your browser](https://s-l-a-k-e-r.github.io/pdf-dragon-fly-website/).
+
 ## Build it
 
 You need [Rust](https://rustup.rs), [Trunk](https://trunkrs.dev), the Tauri command line
@@ -28,6 +31,12 @@ The interface and the engine live in the website's repository, which is included
 `website`. To take over its newest version, run `git submodule update --remote`.
 
 The installers are not signed, so Windows and macOS ask before they open the app the first time.
+
+## Release it
+
+1. Raise `version` in `Cargo.toml` and update `RELEASE_NOTES.md`.
+2. In Actions, open Build and choose "Run workflow". It leaves a draft release with every installer.
+3. Open the draft under Releases and publish it.
 
 ## License
 
