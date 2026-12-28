@@ -1,0 +1,10 @@
+[package]
+name = "dragonfly-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# The interface and the engine come from the website, so both apps always do the same.
+dragonfly-app = { path = "../website/crates/app" }

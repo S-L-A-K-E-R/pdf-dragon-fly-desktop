@@ -1,0 +1,4 @@
+[submodule "website"]
+	path = website
+	url = https://github.com/s-l-a-k-e-r/pdf-dragon-fly-website
+	branch = main
